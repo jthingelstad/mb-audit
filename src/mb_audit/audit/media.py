@@ -17,13 +17,15 @@ class MediaProbe:
     status: int  # 0 if request errored
     error: str | None
     final_url: str  # after redirects, when known
-    size: int | None = None  # Content-Length from HEAD, when present
+    size: int | None = None  # the whole file's size, when the host says
 
 
-def _content_length(r: httpx.Response) -> int | None:
-    raw = r.headers.get("content-length")
-    if raw is None:
-        return None
+def _file_size(r: httpx.Response) -> int | None:
+    if r.status_code == 206:
+        # A partial answer's Content-Length is the part; the total ends Content-Range.
+        raw = r.headers.get("content-range", "").rpartition("/")[2]
+    else:
+        raw = r.headers.get("content-length", "")
     try:
         return int(raw)
     except ValueError:
@@ -46,7 +48,7 @@ async def _probe(client: httpx.AsyncClient, url: str) -> MediaProbe:
         status=r.status_code,
         error=None,
         final_url=str(r.url),
-        size=_content_length(r),
+        size=_file_size(r),
     )
 
 
