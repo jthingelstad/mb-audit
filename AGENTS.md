@@ -48,20 +48,24 @@ Modules:
 
 ## Commands
 
-| Command | Purpose | Mutates? |
-|---|---|---|
-| `mb-audit inspect <bar>` | Parse a BAR and summarize its contents | No |
-| `mb-audit verify --bar <bar> --site <url>` | Full audit, generate report | No |
-| `mb-audit diff <bar1> <bar2>` | Compare two BAR files | No |
-| `mb-audit repair --bar <bar>` | Interactive republish of missing posts | **Yes** (Micropub) |
-| `mb-audit report <run-id>` | Re-render a past run's report | No |
-| `mb-audit history` | List previous runs | No |
+What `cli.py` has today (v0.1.0). The design below this section is the plan; where the two differ, this section and the code are right.
+
+| Command | Purpose | State | Mutates? |
+|---|---|---|---|
+| `mb-audit inspect <bar>` | Parse a BAR and summarize its contents | Built | No |
+| `mb-audit verify --bar <bar>` | Audit a BAR's posts against Micropub `q=source`, then the public permalinks | Built | No |
+| `mb-audit verify-media --bar <bar>` | Audit a BAR's media against the Micropub media endpoint and the public site | Built | No |
+| `mb-audit diff <bar1> <bar2>` | Compare two BAR files | Stub: prints "not yet implemented", exits 2 | No |
+| `mb-audit repair --bar <bar>` | Interactive republish of missing posts | Stub, exits 2 | Would (Micropub) |
+| `mb-audit report <run-id>` | Re-render a past run's report | Stub, exits 2 | No |
+| `mb-audit history` | List previous runs | Stub, exits 2 | No |
+
+Not built: `repair/`, `store/` (no `runs.sqlite`), `config.py` (no `config.toml` is read; everything is a flag), `bar/differ.py` and `report/manton.py` (the support-email summary is a section of `report/markdown.py`). Nothing in this repository writes to micro.blog.
 
 ## Authentication
 
-- **Verify mode requires no auth** for public Micro.blog sites. The live site is fetched as any reader would.
-- **`q=source` queries via Micropub** require a Micro.blog app token. Without one, the auditor falls back to public feeds and HTML crawling, which is less authoritative.
-- **Repair mode requires a Micro.blog app token.** The user generates this at `account.micro.blog` (Account → App Tokens). The token is read from the `MICROBLOG_TOKEN` environment variable, never stored in config files or the runs database.
+- **`verify` and `verify-media` require a Micro.blog app token**: they exit 2 without `MICROBLOG_TOKEN`, because Micropub `q=source` is the primary source. The public site is the second source and is fetched as any reader would. (The plan was a token-free fallback to feeds and crawling; it is not wired up.)
+- **Repair mode (not built) will require a Micro.blog app token.** The user generates this at `account.micro.blog` (Account → App Tokens). The token is read from the `MICROBLOG_TOKEN` environment variable, never stored in config files or the runs database.
 - The token must never appear in logs, reports, or error output. Add a redactor to logging.
 
 ## Post matching strategies
@@ -112,56 +116,39 @@ See [`docs/bar-format.md`](docs/bar-format.md) for the full reference and counts
 
 ```
 mb-audit/
-├── CLAUDE.md
+├── AGENTS.md                  # CLAUDE.md is a symlink to it
 ├── README.md
-├── pyproject.toml
-├── docs/
-│   ├── bar-format.md          # Findings from BAR inspection
-│   └── design.md              # Longer-form design notes
-├── backups/                   # Sample BARs for testing — gitignored
+├── pyproject.toml, uv.lock
+├── docs/bar-format.md         # Findings from BAR inspection
+├── backups/                   # BARs for testing — gitignored
 ├── src/mb_audit/
-│   ├── __init__.py
-│   ├── cli.py
-│   ├── config.py
-│   ├── bar/
-│   │   ├── __init__.py
-│   │   ├── parser.py
-│   │   ├── models.py
-│   │   └── differ.py
-│   ├── live/
-│   │   ├── __init__.py
-│   │   ├── micropub.py
-│   │   ├── fetcher.py
-│   │   └── resolver.py
-│   ├── audit/
-│   │   ├── __init__.py
-│   │   ├── reconciler.py
-│   │   ├── content.py
-│   │   ├── media.py
-│   │   └── severity.py
-│   ├── repair/
-│   │   ├── __init__.py
-│   │   ├── interactive.py
-│   │   └── micropub_writer.py
-│   ├── report/
-│   │   ├── __init__.py
-│   │   ├── markdown.py
-│   │   ├── json_export.py
-│   │   └── manton.py
-│   └── store/
-│       ├── __init__.py
-│       ├── schema.sql
-│       └── runs.py
-└── tests/
-    ├── fixtures/
-    ├── test_bar_parser.py
-    ├── test_resolver.py
-    └── test_reconciler.py
+│   ├── cli.py                 # Typer commands
+│   ├── cli_support.py         # Pure helpers the commands share
+│   ├── bar/                   # parser.py, zip_reader.py, models.py
+│   ├── live/                  # micropub.py, micropub_media.py, feed.py, fetcher.py,
+│   │                          # permalink.py, resolver.py, inventory.py, inventory_cache.py
+│   ├── audit/                 # reconciler.py, media_reconciler.py, content.py, media.py,
+│   │                          # permalinks.py, severity.py, media_cache.py, permalink_cache.py
+│   └── report/                # markdown.py, json_export.py, media_markdown.py, media_json.py
+└── tests/                     # test_bar_parser.py, test_cli_support.py, test_media_reconciler.py
 ```
 
-## Configuration
+The BAR-backed test in `test_bar_parser.py` is parametrized over `backups/*.bar` and is skipped when there is none, as in CI.
 
-Default config at `~/.mb-audit/config.toml`. CLI flags override config values.
+## Checks
+
+What CI runs on every push to `main` (`.github/workflows/tests.yml`); run them before a pull request:
+
+```bash
+uv sync --locked
+uv run --locked ruff check . && uv run --locked ruff format --check .
+uv run --locked mypy src/mb_audit
+uv run --locked pytest tests/ -q --cov=mb_audit --cov-fail-under=20
+```
+
+## Configuration (planned, not built)
+
+No config file is read today; every setting is a command flag. The plan: default config at `~/.mb-audit/config.toml`. CLI flags override config values.
 
 ```toml
 [site]
@@ -190,11 +177,10 @@ formats = ["markdown", "json"]
 
 All operational data lives under `~/.mb-audit/`:
 
-- `config.toml` — user configuration
-- `bars/` — parsed BAR cache, keyed by content hash
-- `cache/` — HTTP response cache (live site fetches)
-- `runs.sqlite` — run history, append-only
+- `cache/` — the Micropub inventory (`cache/micropub/`), permalink probes (`cache/permalinks/`), media probes (`cache/media/`) and fetched pages
 - `reports/` — generated reports per run
+
+Planned and not built: `config.toml`, a parsed-BAR cache in `bars/`, and `runs.sqlite`.
 
 Never write user data outside this directory.
 
@@ -209,7 +195,7 @@ The Markdown report includes a **"Manton Email Summary"** section: a tight, fact
 
 ## Repair safety
 
-Repair mode is the only path that mutates state. It must:
+Repair is not built. When it is, it will be the only path that mutates state, and it must:
 
 - Run interactively — one post at a time, with explicit confirmation per post.
 - Default to dry-run. Require `--execute` to actually call Micropub.
@@ -232,7 +218,7 @@ Repair mode is the only path that mutates state. It must:
 The intended workflow when working in this repo:
 
 1. **Inspect the BAR files in `bars/`.** Document structure in `docs/bar-format.md`. This is the prerequisite for everything else.
-2. **Refine this spec.** Once BAR structure is understood, update CLAUDE.md and `docs/design.md` with concrete details replacing the working assumptions.
+2. **Refine this spec.** Once BAR structure is understood, update this file with concrete details replacing the working assumptions.
 3. **Build the BAR parser first.** Test against every BAR file available.
 4. **Build the live-site collectors.** Start with Micropub `q=source` and `feed.json`. Add direct permalink fetching.
 5. **Build the resolver.** Implement strategies in order; ensure each is independently testable.
